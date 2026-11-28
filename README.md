@@ -15,6 +15,8 @@ npm install
 ADMIN_PASSWORD=change-me npm start        # http://localhost:8787
 ```
 
+Settings can go in a `.env` file next to `package.json`; it's loaded on start. On start, Fastify lists every address it's reachable at (`127.0.0.1`, your LAN IP...), which is normal for `0.0.0.0`.
+
 Or with Docker:
 
 ```bash
@@ -26,7 +28,7 @@ Put it behind HTTPS (Caddy, nginx, Cloudflare Tunnel...) and set `TRUST_PROXY=1`
 
 | Env | Default | |
 |---|---|---|
-| `PORT` / `HOST` | `8787` / `0.0.0.0` | |
+| `PORT` / `HOST` | `8787` / `0.0.0.0` | `SERVER_PORT` / `SERVER_IP` work too (hosting panels). |
 | `DATA_DIR` | `./data` | Where `rift.db` lives (`DB_FILE` sets the exact path). |
 | `ADMIN_PASSWORD` | – | Turns on `/admin`. When it's unset, the admin page is off. |
 | `ALLOW_SIGNUPS` | `1` | Set `0` to close sign-ups. |
