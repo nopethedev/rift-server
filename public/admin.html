@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rift Server · Admin</title>
+<style>
+  :root { --bg:#0e0d12; --card:#17151d; --line:#2a2733; --text:#ece9f2; --dim:#9a95a8; --accent:#a78bfa; --bad:#f87171; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width: 980px; margin: 0 auto; padding: 28px 18px 60px; }
+  h1 { font-size: 20px; margin: 0 0 4px; } h2 { font-size: 15px; margin: 28px 0 10px; color: var(--dim); font-weight: 600; }
+  .bar { display:flex; align-items:center; gap:10px; justify-content:space-between; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap:10px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; }
+  .num { font-size: 22px; font-weight: 650; } .lbl { color: var(--dim); font-size: 12px; }
+  table { width:100%; border-collapse: collapse; } td, th { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); vertical-align: middle; }
+  th { color: var(--dim); font-weight: 500; font-size: 12px; }
+  button { background: #262330; color: var(--text); border:1px solid var(--line); border-radius: 8px; padding: 6px 10px; cursor:pointer; font: inherit; }
+  button:hover { border-color: var(--accent); } button.bad { color: var(--bad); } button.main { background: var(--accent); color:#120e1c; border:0; font-weight:600; }
+  input { background:#0b0a0f; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font: inherit; }
+  .muted { color: var(--dim); } .tag { font-size: 11px; padding: 2px 6px; border-radius: 6px; background:#3b1d1d; color: var(--bad); }
+  #login { max-width: 320px; margin: 18vh auto; display:flex; flex-direction:column; gap:10px; }
+  .row { display:flex; gap:6px; flex-wrap: wrap; } .err { color: var(--bad); min-height: 1.2em; }
+</style>
+</head>
+<body>
+<form id="login" hidden>
+  <h1>Rift Server admin</h1>
+  <input id="pw" type="password" placeholder="Admin password" autocomplete="current-password" autofocus>
+  <button class="main">Sign in</button>
+  <div class="err" id="loginErr"></div>
+</form>
+
+<main id="app" hidden>
+  <div class="bar">
+    <div><h1>Rift Server</h1><div class="muted" id="since"></div></div>
+    <div class="row"><button id="refresh">Refresh</button><button id="logout">Sign out</button></div>
+  </div>
+
+  <h2>Overview</h2>
+  <div class="grid" id="overview"></div>
+
+  <h2>Shared cache</h2>
+  <div class="card">
+    <table><thead><tr><th>Namespace</th><th>Entries</th><th>Size</th><th>Hits</th><th></th></tr></thead><tbody id="cache"></tbody></table>
+    <div class="row" style="margin-top:10px">
+      <button data-clear="expired">Remove expired</button>
+      <button class="bad" data-clear="">Clear everything</button>
+    </div>
+  </div>
+
+  <h2>Users</h2>
+  <div class="card">
+    <input id="search" placeholder="Search email or name" style="width:100%;margin-bottom:8px">
+    <table><thead><tr><th>Account</th><th>Joined</th><th>Last seen</th><th>Synced</th><th></th></tr></thead><tbody id="users"></tbody></table>
+  </div>
+</main>
+
+<script>
+const $ = (s) => document.querySelector(s);
+let token = sessionStorage.getItem("adminToken");
+const size = (b) => b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1048576).toFixed(1)} MB`;
+const ago = (t) => { if (!t) return "never"; const s = (Date.now() - t) / 1000; return s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`; };
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { "content-type": "application/json", authorization: `Bearer ${token}`, ...(opts.headers || {}) }, body: opts.body && JSON.stringify(opts.body) });
+  if (r.status === 401) { show(false); throw new Error("signed out"); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { alert(j.error || r.status); throw new Error(j.error); }
+  return j;
+}
+
+function show(signedIn) {
+  $("#login").hidden = signedIn; $("#app").hidden = !signedIn;
+  if (!signedIn) { sessionStorage.removeItem("adminToken"); token = null; } else load();
+}
+
+$("#login").onsubmit = async (e) => {
+  e.preventDefault(); $("#loginErr").textContent = "";
+  const r = await fetch("/admin/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: $("#pw").value }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { $("#loginErr").textContent = j.error || "Couldn't sign in"; return; }
+  token = j.token; sessionStorage.setItem("adminToken", token); $("#pw").value = ""; show(true);
+};
+$("#logout").onclick = () => show(false);
+$("#refresh").onclick = () => load();
+document.querySelectorAll("[data-clear]").forEach((b) => b.onclick = async () => {
+  const ns = b.dataset.clear;
+  if (ns !== "expired" && !confirm(ns ? `Clear the "${ns}" cache?` : "Clear the whole shared cache?")) return;
+  const r = await api("/admin/api/cache/clear", { method: "POST", body: { ns } });
+  load(); console.log("removed", r.removed);
+});
+let t; $("#search").oninput = () => { clearTimeout(t); t = setTimeout(loadUsers, 250); };
+
+async function load() {
+  const s = await api("/admin/api/stats");
+  $("#since").textContent = `Up since ${new Date(s.since).toLocaleString()}`;
+  const total = s.hits + s.misses;
+  const tiles = [["Users", s.users], ["Active this week", s.activeWeek], ["Signed-in devices", s.sessions], ["Synced data", size(s.syncBytes)],
+    ["Cache entries", s.cache.reduce((a, c) => a + c.entries, 0)], ["Cache hit rate", total ? `${Math.round(100 * s.hits / total)}%` : "–"], ["Cache writes", s.writes]];
+  $("#overview").innerHTML = tiles.map(([l, n]) => `<div class="card"><div class="num">${esc(n)}</div><div class="lbl">${l}</div></div>`).join("");
+  $("#cache").innerHTML = s.cache.length ? s.cache.map((c) => `<tr><td>${esc(c.ns)}</td><td>${c.entries}</td><td>${size(c.bytes)}</td><td>${c.hits}</td><td><button data-ns="${esc(c.ns)}">Clear</button></td></tr>`).join("")
+    : `<tr><td colspan="5" class="muted">Empty</td></tr>`;
+  $("#cache").querySelectorAll("button").forEach((b) => b.onclick = async () => { if (confirm(`Clear the "${b.dataset.ns}" cache?`)) { await api("/admin/api/cache/clear", { method: "POST", body: { ns: b.dataset.ns } }); load(); } });
+  loadUsers();
+}
+
+async function loadUsers() {
+  const { users } = await api(`/admin/api/users?q=${encodeURIComponent($("#search").value)}`);
+  $("#users").innerHTML = users.length ? users.map((u) => `<tr>
+      <td><div>${esc(u.email)} ${u.disabled ? '<span class="tag">disabled</span>' : ""}</div><div class="muted">${esc(u.name)}</div></td>
+      <td>${new Date(u.created_at).toLocaleDateString()}</td><td>${ago(u.last_seen)}</td><td>${size(u.bytes)} · ${u.sessions} device${u.sessions === 1 ? "" : "s"}</td>
+      <td><div class="row">
+        <button data-act="signout" data-id="${u.id}">Sign out</button>
+        <button data-act="${u.disabled ? "enable" : "disable"}" data-id="${u.id}">${u.disabled ? "Enable" : "Disable"}</button>
+        <button class="bad" data-act="delete" data-id="${u.id}" data-email="${esc(u.email)}">Delete</button>
+      </div></td></tr>`).join("") : `<tr><td colspan="5" class="muted">No users</td></tr>`;
+  $("#users").querySelectorAll("button").forEach((b) => b.onclick = async () => {
+    const id = b.dataset.id, act = b.dataset.act;
+    if (act === "delete") { if (!confirm(`Delete ${b.dataset.email} and all their synced data?`)) return; await api(`/admin/api/users/${id}`, { method: "DELETE" }); }
+    else if (act === "signout") await api(`/admin/api/users/${id}/signout`, { method: "POST", body: {} });
+    else await api(`/admin/api/users/${id}/disable`, { method: "POST", body: { disabled: act === "disable" } });
+    load();
+  });
+}
+
+show(!!token);
+</script>
+</body>
+</html>

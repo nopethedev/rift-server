@@ -1,0 +1,17 @@
+{
+  "name": "rift-server",
+  "version": "0.1.0",
+  "description": "Account sync and shared cache for Rift Solo",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "dev": "node --disable-warning=ExperimentalWarning --watch src/server.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "fastify": "^5.6.0"
+  }
+}
